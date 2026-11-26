@@ -14,18 +14,14 @@ Admin (browser) ─► Streamlit (admin/) ──┘
 
 | Path | Fungsi |
 |---|---|
-| `supabase/schema.sql` | Tabel, enum, indeks, trigger, RLS, bucket gambar |
-| `supabase/seed.sql` | Kabupaten, kategori minat, **18 destinasi CONTOH** (data fiktif/perkiraan, ganti lewat dashboard) |
 | `app/` | API FastAPI (auth, destinasi, profil, wishlist, preferensi, itinerary, chatbot) |
 | `admin/app.py` | Dashboard admin Streamlit |
-| `app-client/` | File yang disalin ke proyek aplikasi (lihat langkah 8) |
 | `tests/` | Tes logika murni (tanpa jaringan) |
 
 ## 1. Buat proyek Supabase
 1. Daftar di supabase.com → **New project** (catat password database).
-2. **SQL Editor** → jalankan isi `supabase/schema.sql`, lalu `supabase/seed.sql`.
-3. **Authentication → Providers → Email**: matikan **Confirm email** selama pengembangan (jika aktif, pendaftaran dari aplikasi membalas `EMAIL_CONFIRMATION_REQUIRED`).
-4. **Project Settings → API**: salin `Project URL`, `anon` key, dan `service_role` key.
+2. **Authentication → Providers → Email**: matikan **Confirm email** selama pengembangan (jika aktif, pendaftaran dari aplikasi membalas `EMAIL_CONFIRMATION_REQUIRED`).
+3. **Project Settings → API**: salin `Project URL`, `anon` key, dan `service_role` key.
 
 ## 2. Isi `.env`
 ```
@@ -72,24 +68,8 @@ Atur di `.env`:
 
 Server memilih destinasi relevan dari database, menyertakannya di prompt, dan hanya meloloskan `placeIds` yang ada di daftar itu (AI tidak bisa mengarang tempat). Kunci AI tidak pernah masuk ke aplikasi. Batas laju `CHAT_RATE_PER_MINUTE` per pengguna.
 
-## 8. Hubungkan aplikasi
-Salin dari `app-client/` ke proyek aplikasi:
 
-| File | Tujuan di aplikasi |
-|---|---|
-| `http.ts` | `src/lib/http.ts` (baru) |
-| `user-data.ts` | `src/lib/user-data.ts` (baru) |
-| `wishlist-store.ts` | `src/lib/wishlist-store.ts` (ganti) |
-| `itinerary.ts` | `src/lib/itinerary.ts` (ganti) |
-| `destinations.ts` | `src/lib/destinations.ts` (ganti) |
-| `chat-api.ts` | `src/lib/chat-api.ts` (ganti) |
-| `api.ts` | `src/lib/api.ts` (ganti) |
-| `auth.tsx` | `src/context/auth.tsx` (ganti) |
-| `preferences.tsx` | `src/context/preferences.tsx` (ganti) |
-| `chatbot.tsx` | `src/app/tabs/chatbot.tsx` atau lokasi chatbot Anda (ganti) |
-| `translations-api.txt` | tempel ke objek `en` dan `id` di `src/lib/translations.ts` |
-
-Lalu:
+Di react:
 ```
 npx expo install expo-secure-store
 ```
