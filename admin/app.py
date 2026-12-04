@@ -1,11 +1,5 @@
-"""Dashboard admin Balication (Streamlit).
-
-Jalankan dari FOLDER PROYEK (agar .env terbaca):
-    streamlit run admin/app.py
-
-Masuk dengan akun yang perannya 'admin' (lihat README: cara menjadikan akun admin).
-Dashboard memakai service_role key milik server, jadi JANGAN dibuka ke publik tanpa HTTPS dan
-pembatasan akses (mis. di balik VPN atau Streamlit Community Cloud private app).
+"""
+Dashboard admin Balication (Streamlit).
 """
 import re
 import sys
@@ -16,11 +10,14 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import pandas as pd  # noqa: E402
-import streamlit as st  # noqa: E402
+import pandas as pd
+import streamlit as st
 
-from app.config import get_settings  # noqa: E402
-from app.db import admin_db, anon_client  # noqa: E402
+from app.config import get_settings
+from app.db import admin_db, anon_client
+from admin.csv_clean import (
+    category_tags, clean_area, clean_category, to_bool, to_coords, to_int, to_kind, to_rating, to_regency, to_slug,
+)
 
 BUCKET = "destination-images"
 KINDS = ["Destination", "Activity", "Accommodation"]
@@ -35,7 +32,6 @@ st.set_page_config(page_title="Balication Admin", page_icon="🌴", layout="wide
 # Akses data
 # ----------------------------------------------------------------------------
 def fetch_all(table: str, columns: str = "*", order: str | None = None, desc: bool = False) -> list[dict[str, Any]]:
-    """Ambil semua baris (Supabase membatasi 1000 baris per permintaan, jadi dibagi per halaman)."""
     rows: list[dict[str, Any]] = []
     start = 0
     while True:
@@ -58,7 +54,6 @@ def slugify(text: str) -> str:
 
 
 def user_emails() -> dict[str, str]:
-    """id -> email, dari Supabase Auth."""
     result: dict[str, str] = {}
     page = 1
     while True:
@@ -81,11 +76,30 @@ def show_flash() -> None:
         st.success(msg)
 
 
+MAPS_HOSTS = ("www.google.com", "google.com", "maps.google.com", "maps.app.goo.gl", "goo.gl")
+
+
+def valid_maps_url(value: str) -> bool:
+    value = (value or "").strip()
+    if not value:
+        return True
+    from urllib.parse import urlparse
+
+    p = urlparse(value)
+    if p.scheme != "https" or p.hostname not in MAPS_HOSTS:
+        return False
+    if p.hostname in ("www.google.com", "google.com") and not p.path.startswith("/maps"):
+        return False
+    if p.hostname == "goo.gl" and not p.path.startswith("/maps"):
+        return False
+    return True
+
+
 # ----------------------------------------------------------------------------
 # Login
 # ----------------------------------------------------------------------------
 def login_view() -> None:
-    st.title("🌴 Balication Admin")
+    st.title("Balication Admin Dashboard")
     with st.form("login"):
         email = st.text_input("Email")
         password = st.text_input("Password", type="password")
@@ -181,17 +195,19 @@ def upload_images(dest_id: str, files: list[Any]) -> list[str]:
     return urls
 
 
-def save_destination(data: dict[str, Any], tags: list[str], images: list[str]) -> None:
+def save_destination(data: dict[str, Any], tags: list[str] | None, images: list[str] | None) -> None:
     db = admin_db()
     db.table("destinations").upsert(data).execute()
-    db.table("destination_tags").delete().eq("destination_id", data["id"]).execute()
-    if tags:
-        db.table("destination_tags").insert([{"destination_id": data["id"], "tag": t} for t in tags]).execute()
-    db.table("destination_images").delete().eq("destination_id", data["id"]).execute()
-    if images:
-        db.table("destination_images").insert(
-            [{"destination_id": data["id"], "url": u, "position": i} for i, u in enumerate(images)]
-        ).execute()
+    if tags is not None:
+        db.table("destination_tags").delete().eq("destination_id", data["id"]).execute()
+        if tags:
+            db.table("destination_tags").insert([{"destination_id": data["id"], "tag": t} for t in tags]).execute()
+    if images is not None:
+        db.table("destination_images").delete().eq("destination_id", data["id"]).execute()
+        if images:
+            db.table("destination_images").insert(
+                [{"destination_id": data["id"], "url": u, "position": i} for i, u in enumerate(images)]
+            ).execute()
 
 
 def page_destinations() -> None:
@@ -221,10 +237,10 @@ def page_destinations() -> None:
 
     st.divider()
     by_id = {r["id"]: r for r in rows}
-    NEW = "➕ Destinasi baru"
+    NEW = "Tambah destinasi baru"
     choice = st.selectbox("Pilih destinasi untuk diedit", [NEW, *by_id.keys()], format_func=lambda i: i if i == NEW else f"{by_id[i]['name']}  ({i})")
     cur = by_id.get(choice)
-    sk = choice  # akhiran kunci widget: isi form ikut berganti saat pilihan berganti
+    sk = choice
 
     with st.form(f"dest_form_{sk}"):
         a, b = st.columns(2)
@@ -256,6 +272,11 @@ def page_destinations() -> None:
         lat = c3.number_input("Latitude", value=cur["latitude"] if cur else None, format="%.6f", key=f"lat_{sk}")
         lng = d4.number_input("Longitude", value=cur["longitude"] if cur else None, format="%.6f", key=f"lng_{sk}")
 
+        maps_url = st.text_input(
+            "Tautan Google Maps (opsional)", (cur or {}).get("maps_url") or "",
+            placeholder="https://maps.app.goo.gl/... atau https://www.google.com/maps/place/...", key=f"maps_{sk}",
+        )
+
         a, b = st.columns(2)
         popular = a.checkbox("Tampil di Popular Destination", cur["is_popular"] if cur else False, key=f"pop_{sk}")
         active = b.checkbox("Aktif (tampil di aplikasi)", cur["is_active"] if cur else True, key=f"act_{sk}")
@@ -283,6 +304,8 @@ def page_destinations() -> None:
             st.error(f"ID '{final_id}' sudah dipakai.")
         elif (lat is None) != (lng is None):
             st.error("Isi latitude dan longitude keduanya, atau kosongkan keduanya.")
+        elif not valid_maps_url(maps_url):
+            st.error("Tautan Maps harus diawali https:// dan berasal dari Google Maps (google.com/maps, maps.app.goo.gl, goo.gl/maps).")
         else:
             images = [u.strip() for u in urls_text.splitlines() if u.strip()]
             try:
@@ -293,7 +316,7 @@ def page_destinations() -> None:
                         "area": area.strip(), "regency_id": regency, "price": int(price), "price_unit": unit,
                         "hours": hours.strip() or "-", "description": description.strip(),
                         "description_id": description_id.strip() or None, "rating": round(float(rating), 1),
-                        "reviews": int(reviews), "latitude": lat, "longitude": lng, "is_popular": popular, "is_active": active,
+                        "reviews": int(reviews), "latitude": lat, "longitude": lng, "maps_url": maps_url.strip() or None, "is_popular": popular, "is_active": active,
                     },
                     [t.strip() for t in tags_text.split(",") if t.strip()],
                     images,
@@ -317,22 +340,26 @@ def page_destinations() -> None:
 # ----------------------------------------------------------------------------
 CSV_COLUMNS = [
     "id", "name", "kind", "category", "area", "regency_id", "price", "price_unit", "hours", "description",
-    "description_id", "rating", "reviews", "latitude", "longitude", "is_popular", "tags", "images",
+    "description_id", "rating", "reviews", "latitude", "longitude", "is_popular", "is_active", "maps_url", "tags", "images",
 ]
 
 
 def page_import() -> None:
     st.header("Impor CSV")
     st.write(
-        "Tambah atau perbarui banyak destinasi sekaligus. `tags` dan `images` dipisah dengan tanda `|`. "
-        "Baris dengan `id` yang sudah ada akan **diperbarui**."
+        "Tambah atau perbarui banyak destinasi sekaligus. Penulisan dirapikan otomatis: huruf besar/kecil `kind`, "
+        "nama kabupaten (mis. `Gianyar`), angka berformat `50,000`, rating `4,8`, `id` seperti `w_1` menjadi `w-1`, "
+        "dan salah ketik kategori umum. Baris dengan `id` yang sudah ada akan **diperbarui**. "
+        "Kolom `tags` dan `images` (dipisah `|`) bersifat opsional: jika kosong, foto yang sudah ada **tidak disentuh**, "
+        "dan tag destinasi baru diambil dari kategori."
     )
     template = pd.DataFrame(
         [{
             "id": "contoh-pantai", "name": "Contoh Pantai", "kind": "Destination", "category": "Beach", "area": "Kuta, Badung",
             "regency_id": "badung", "price": 0, "price_unit": "person", "hours": "24 Hours", "description": "Deskripsi",
             "description_id": "", "rating": 4.5, "reviews": 100, "latitude": -8.7, "longitude": 115.17, "is_popular": False,
-            "tags": "Beach|Sunset", "images": "https://contoh.com/1.jpg|https://contoh.com/2.jpg",
+            "is_active": True, "maps_url": "https://maps.app.goo.gl/xxxx", "tags": "Beach|Sunset",
+            "images": "https://contoh.com/1.jpg|https://contoh.com/2.jpg",
         }],
         columns=CSV_COLUMNS,
     )
@@ -341,45 +368,63 @@ def page_import() -> None:
     file = st.file_uploader("Pilih berkas CSV", type=["csv"])
     if not file:
         return
-    df = pd.read_csv(file, dtype=str).fillna("")
+    df = pd.read_csv(file, dtype=str, encoding="utf-8-sig").fillna("")
     missing = [c for c in ("name", "kind", "regency_id") if c not in df.columns]
     if missing:
         st.error(f"Kolom wajib tidak ada: {', '.join(missing)}")
         return
     st.dataframe(df, hide_index=True)
 
-    regencies = {r["id"] for r in fetch_all("regencies", "id")}
+    regencies = {r["id"]: r["name"] for r in fetch_all("regencies", "id, name")}
+    existing = {r["id"] for r in fetch_all("destinations", "id")}
     if st.button(f"Impor {len(df)} baris", type="primary"):
-        ok, errors = 0, []
+        ok, errors, warnings = 0, [], []
+        progress = st.progress(0.0)
         for n, row in df.iterrows():
             line = n + 2  # baris 1 = header
             try:
-                dest_id = row.get("id", "").strip() or slugify(row["name"])
+                name = row["name"].strip()
+                if not name:
+                    raise ValueError("name kosong")
+                dest_id = to_slug(row.get("id", "")) or to_slug(name)
                 if not SLUG.match(dest_id):
                     raise ValueError(f"id '{dest_id}' tidak valid")
-                if row["kind"] not in KINDS:
-                    raise ValueError(f"kind harus salah satu dari {KINDS}")
-                if row["regency_id"] not in regencies:
-                    raise ValueError(f"regency_id '{row['regency_id']}' tidak dikenal")
-                lat, lng = row.get("latitude", ""), row.get("longitude", "")
+                maps_url = (row.get("maps_url") or "").strip()
+                if not valid_maps_url(maps_url):
+                    raise ValueError("maps_url harus tautan https Google Maps")
+
+                lat, lng, warn = to_coords(row.get("latitude", ""), row.get("longitude", ""))
+                if warn:
+                    warnings.append(f"Baris {line} ({name}): {warn}")
+
+                category = clean_category(row.get("category", ""))
+                unit = (row.get("price_unit") or "person").strip().lower()
+                tags_raw = [t.strip() for t in row.get("tags", "").split("|") if t.strip()]
+                images_raw = [u.strip() for u in row.get("images", "").split("|") if u.strip()]
+                # tags: dari kolom bila ada; destinasi baru tanpa kolom -> dari kategori; selain itu jangan sentuh
+                tags = tags_raw or (category_tags(category) if dest_id not in existing else None)
+
                 save_destination(
                     {
-                        "id": dest_id, "kind": row["kind"], "name": row["name"].strip(),
-                        "category": row.get("category", "").strip() or "Destination", "area": row.get("area", "").strip(),
-                        "regency_id": row["regency_id"], "price": int(float(row.get("price") or 0)),
-                        "price_unit": row.get("price_unit") or "person", "hours": row.get("hours") or "-",
-                        "description": row.get("description", ""), "description_id": row.get("description_id") or None,
-                        "rating": round(float(row.get("rating") or 0), 1), "reviews": int(float(row.get("reviews") or 0)),
-                        "latitude": float(lat) if lat else None, "longitude": float(lng) if lng else None,
-                        "is_popular": str(row.get("is_popular", "")).strip().lower() in ("1", "true", "ya", "yes"),
+                        "id": dest_id, "kind": to_kind(row["kind"]), "name": name, "category": category,
+                        "area": clean_area(row.get("area", "")), "regency_id": to_regency(row["regency_id"], regencies),
+                        "price": to_int(row.get("price")), "price_unit": "night" if unit == "night" else "person",
+                        "hours": (row.get("hours") or "-").strip() or "-", "description": row.get("description", "").strip(),
+                        "description_id": (row.get("description_id") or "").strip() or None,
+                        "rating": to_rating(row.get("rating")), "reviews": to_int(row.get("reviews")),
+                        "latitude": lat, "longitude": lng, "maps_url": maps_url or None,
+                        "is_popular": to_bool(row.get("is_popular")), "is_active": to_bool(row.get("is_active"), default=True),
                     },
-                    [t.strip() for t in row.get("tags", "").split("|") if t.strip()],
-                    [u.strip() for u in row.get("images", "").split("|") if u.strip()],
+                    tags,
+                    images_raw or None,  # None = biarkan foto yang sudah ada
                 )
                 ok += 1
             except Exception as exc:
                 errors.append(f"Baris {line}: {exc}")
-        st.success(f"Berhasil: {ok} baris.")
+            progress.progress((n + 1) / len(df))
+        st.success(f"Berhasil: {ok} dari {len(df)} baris.")
+        for w in warnings:
+            st.warning(w)
         for e in errors:
             st.error(e)
 
@@ -468,11 +513,11 @@ def page_chat() -> None:
 # Rangka aplikasi
 # ----------------------------------------------------------------------------
 PAGES = {
-    "📊 Ringkasan": page_dashboard,
-    "📍 Destinasi": page_destinations,
-    "📥 Impor CSV": page_import,
-    "👥 Pengguna": page_users,
-    "💬 Log chatbot": page_chat,
+    "Ringkasan": page_dashboard,
+    "Destinasi": page_destinations,
+    "Impor CSV": page_import,
+    "Pengguna": page_users,
+    "Log chatbot": page_chat,
 }
 
 
@@ -483,7 +528,7 @@ def main() -> None:
         return
 
     with st.sidebar:
-        st.title("🌴 Balication")
+        st.title("Balication Admin Dashboard")
         st.caption(f"{admin['name'] or admin['email']} · admin")
         page = st.radio("Menu", list(PAGES), label_visibility="collapsed")
         if st.button("Keluar"):

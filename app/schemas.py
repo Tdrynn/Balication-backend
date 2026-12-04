@@ -3,8 +3,12 @@ from typing import Literal
 
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
-# Harus sama dengan AVATAR_PRESETS di src/components/profile/avatar.tsx ('' = pakai huruf pertama nama)
-ALLOWED_AVATARS = {"", "palm", "beach", "temple", "surf", "flower", "sunset", "paw", "food"}
+import re
+
+# Id avatar bawaan aplikasi (AVATAR_PRESETS di src/components/profile/avatar.tsx).
+# Cukup berbentuk id sederhana, jadi menambah gambar baru di aplikasi TIDAK perlu mengubah backend.
+# '' = kembali memakai huruf pertama nama.
+AVATAR_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 
 
 class RegisterIn(BaseModel):
@@ -47,8 +51,10 @@ class ProfilePatch(BaseModel):
     @field_validator("avatar")
     @classmethod
     def _avatar(cls, v: str | None) -> str | None:
-        if v is not None and v not in ALLOWED_AVATARS:
-            raise ValueError("avatar tidak dikenal")
+        if v is not None:
+            v = v.strip().lower()
+            if v and not AVATAR_ID.match(v):
+                raise ValueError("id avatar tidak valid (huruf kecil, angka, - atau _, maks. 32)")
         return v
 
 
