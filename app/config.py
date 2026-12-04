@@ -15,9 +15,10 @@ class Settings(BaseSettings):
     # Asal yang diizinkan (relevan jika ada klien web). Pisahkan dengan koma, atau "*".
     cors_origins: str = "*"
 
-    # Chatbot: mock (tanpa AI, berbasis pencarian) | claude | gemini | ollama
+    # Chatbot: mock (tanpa AI, berbasis pencarian) | groq | claude | gemini | ollama
     llm_provider: str = "mock"
     llm_model: str = ""  # kosong = model bawaan tiap penyedia (lihat services/llm.py)
+    groq_api_key: str = ""
     anthropic_api_key: str = ""
     gemini_api_key: str = ""
     ollama_url: str = "http://localhost:11434"

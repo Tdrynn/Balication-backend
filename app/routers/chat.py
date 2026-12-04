@@ -11,7 +11,16 @@ from app.errors import ApiError
 from app.schemas import ChatIn
 from app.security import CurrentUser, current_user
 from app.services import catalog, llm
-from app.services.retrieval import describe, place_card, retrieve
+from app.routers.itineraries import _load_latest
+from app.services.retrieval import (
+    describe,
+    describe_itinerary,
+    itinerary_ids,
+    pick_candidates,
+    place_card,
+    validate_plan,
+    wants_plan,
+)
 
 router = APIRouter(tags=["chat"])
 log = logging.getLogger("balication.chat")
@@ -42,29 +51,49 @@ def chat(body: ChatIn, user: CurrentUser = Depends(current_user)):
     terms = catalog.category_terms()
     pref_terms = [t for pid in pref_ids for t in terms.get(pid, [])]
 
-    # 2. Konteks katalog: destinasi paling relevan dengan pertanyaan
+    # 2. Itinerary tersimpan (dibaca dari database; aplikasi menyinkronkannya setiap kali disimpan)
+    try:
+        saved = _load_latest(user.id, body.language)
+    except Exception:
+        log.warning("Gagal membaca itinerary pengguna", exc_info=True)
+        saved = None
+
+    # 3. Konteks katalog: destinasi paling relevan dengan pertanyaan
     all_dest = catalog.all_active(body.language)
     by_id = {d["id"]: d for d in all_dest}
-    candidates = retrieve(all_dest, body.message, pref_terms, limit=12)
+    history_text = " ".join(h.text for h in body.history[-4:])
+    planning = wants_plan(body.message, history_text)
+    candidates = pick_candidates(
+        all_dest, body.message, pref_terms, planning, must_include=[*itinerary_ids(saved), *wish_ids]
+    )
     wishlist_names = [by_id[i]["name"] for i in wish_ids if i in by_id][:8]
 
-    # 3. Panggil model (riwayat dibatasi 10 pesan terakhir)
+    # 4. Panggil model (riwayat dibatasi 10 pesan terakhir)
     history = [{"role": h.role, "content": h.text} for h in body.history[-10:]]
-    system = llm.system_prompt(body.language, pref_ids, wishlist_names, [describe(d) for d in candidates])
-    raw, provider = llm.complete(system, [*history, {"role": "user", "content": body.message}], body.language, candidates)
+    system = llm.system_prompt(
+        body.language, pref_ids, wishlist_names, [describe(d) for d in candidates], describe_itinerary(saved)
+    )
+    raw, provider = llm.complete(
+        system, [*history, {"role": "user", "content": body.message}], body.language, candidates, planning
+    )
 
-    # 4. Validasi: hanya id yang ada di daftar kandidat yang boleh menjadi kartu
-    reply, place_ids = llm.parse_reply(raw)
+    # 5. Validasi: hanya id yang ada di daftar kandidat yang boleh menjadi kartu / bagian plan
+    out = llm.parse_output(raw)
+    reply, place_ids = out["reply"], out["placeIds"]
     allowed = {d["id"]: d for d in candidates}
     places = [place_card(allowed[i]) for i in dict.fromkeys(place_ids) if i in allowed][:4]
+    plan = validate_plan(out["plan"], allowed)
+    if plan:
+        plan["places"] = [place_card(allowed[i]) for i in plan["placeIds"]]
     if not reply:
         reply = "Maaf, coba tanyakan dengan cara lain." if body.language == "id" else "Sorry, please try rephrasing."
 
-    # 5. Catat percakapan (untuk dashboard admin); gagal mencatat tidak boleh menggagalkan jawaban
+    # 6. Catat percakapan (untuk dashboard admin); gagal mencatat tidak boleh menggagalkan jawaban
     try:
         db.table("chat_messages").insert(
             [
-                {"user_id": user.id, "role": "user", "content": body.message, "provider": provider},
+                # place_ids wajib diisi eksplisit: insert massal mengirim null untuk kolom yang tidak ada di salah satu baris
+                {"user_id": user.id, "role": "user", "content": body.message, "place_ids": [], "provider": provider},
                 {
                     "user_id": user.id,
                     "role": "assistant",
@@ -74,7 +103,8 @@ def chat(body: ChatIn, user: CurrentUser = Depends(current_user)):
                 },
             ]
         ).execute()
-    except Exception:
-        log.warning("Gagal mencatat chat", exc_info=True)
+    except Exception as exc:
+        # Lihat pesan ini di terminal uvicorn bila log chatbot di panel admin kosong.
+        log.error("GAGAL MENCATAT CHAT ke tabel chat_messages: %s", exc, exc_info=True)
 
-    return {"reply": reply, "places": places}
+    return {"reply": reply, "places": places, "plan": plan}
