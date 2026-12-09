@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
 from app.errors import install_handlers
-from app.routers import auth, chat, destinations, itineraries, me
+from app.routers import auth, chat, destinations, itineraries, me, routes
 
 logging.basicConfig(level=logging.INFO)
 
@@ -32,6 +32,7 @@ app.include_router(destinations.router)
 app.include_router(me.router)
 app.include_router(itineraries.router)
 app.include_router(chat.router)
+app.include_router(routes.router)
 
 
 @app.get("/health", tags=["meta"])

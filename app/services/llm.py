@@ -52,7 +52,9 @@ def system_prompt(
             "- Jika pengguna meminta dibuatkan atau diubah itinerary/rencana perjalanan, isi \"plan\"; selain itu plan = null.",
             "- Jika jumlah hari belum disebut (di pesan ini maupun riwayat), tanyakan dulu jumlah harinya dan set plan = null.",
             '- plan = {"days": 1-7, "travelers": angka atau null, "placeIds": [id, ...]} dengan semua id dari DAFTAR TEMPAT.',
-            "- Pilih 2-4 tempat per hari (bukan penginapan) dan paling banyak satu penginapan. Urutan dan jam diatur otomatis oleh aplikasi.",
+            "- Pilih 2-4 tempat kunjungan per hari dan paling banyak satu penginapan. Urutan dan jam diatur otomatis oleh aplikasi.",
+            "- Tempat makan (kategori Culinary/Cafe/Restaurant) boleh dimasukkan: 1 per hari untuk makan siang (maksimal 2 dengan makan malam), "
+            "dipilih yang dekat tempat kunjungan hari itu. Tempat makan tidak dihitung sebagai kunjungan.",
             "- Pilih tempat yang berdekatan (kabupaten sama atau bersebelahan) agar perjalanan masuk akal; "
             "jangan mencampur wilayah yang jauh (misalnya Buleleng dan Badung) dalam satu hari.",
             "- Untuk mengubah itinerary yang sudah ada, keluarkan plan LENGKAP (tempat lama yang dipertahankan + perubahan).",

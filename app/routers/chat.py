@@ -3,7 +3,9 @@ import logging
 import time
 from collections import defaultdict, deque
 
-from fastapi import APIRouter, Depends
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, Query
 
 from app.config import get_settings
 from app.db import admin_db
@@ -11,6 +13,7 @@ from app.errors import ApiError
 from app.schemas import ChatIn
 from app.security import CurrentUser, current_user
 from app.services import catalog, llm
+from app.services.chat_history import referenced_ids, to_messages
 from app.routers.itineraries import _load_latest
 from app.services.retrieval import (
     describe,
@@ -100,6 +103,8 @@ def chat(body: ChatIn, user: CurrentUser = Depends(current_user)):
                     "content": reply,
                     "place_ids": [p["id"] for p in places],
                     "provider": provider,
+                    # kolom plan hanya dikirim bila ada (butuh migrations_chat_history.sql)
+                    **({"plan": {k: plan[k] for k in ("days", "travelers", "placeIds")}} if plan else {}),
                 },
             ]
         ).execute()
@@ -108,3 +113,36 @@ def chat(body: ChatIn, user: CurrentUser = Depends(current_user)):
         log.error("GAGAL MENCATAT CHAT ke tabel chat_messages: %s", exc, exc_info=True)
 
     return {"reply": reply, "places": places, "plan": plan}
+
+
+def _cleared_at(db, user_id: str) -> str | None:
+    rows = db.table("chat_state").select("cleared_at").eq("user_id", user_id).limit(1).execute().data
+    return rows[0]["cleared_at"] if rows else None
+
+
+@router.get("/chat/history")
+def history(
+    language: str = Query("en", pattern="^(en|id)$"),
+    limit: int = Query(60, ge=1, le=100),
+    user: CurrentUser = Depends(current_user),
+):
+    """Pesan terakhir milik pengguna (terlama lebih dulu), tanpa yang sudah di-reset dari tampilan."""
+    db = admin_db()
+    q = db.table("chat_messages").select("id, role, content, place_ids, plan, created_at").eq("user_id", user.id)
+    cleared = _cleared_at(db, user.id)
+    if cleared:
+        q = q.gt("created_at", cleared)
+    # pesan dari satu permintaan memiliki created_at yang sama, jadi id menjadi pengurut kedua
+    rows = q.order("created_at", desc=True).order("id", desc=True).limit(limit).execute().data
+    rows.reverse()
+    by_id = catalog.by_ids(referenced_ids(rows), language) if rows else {}
+    return {"messages": to_messages(rows, by_id)}
+
+
+@router.post("/chat/reset")
+def reset_history(user: CurrentUser = Depends(current_user)):
+    """Sembunyikan riwayat dari aplikasi. Baris di chat_messages TIDAK dihapus (tetap terlihat di panel admin)."""
+    admin_db().table("chat_state").upsert(
+        {"user_id": user.id, "cleared_at": datetime.now(timezone.utc).isoformat()}
+    ).execute()
+    return {"ok": True}
