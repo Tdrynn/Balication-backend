@@ -78,6 +78,7 @@ class ItineraryIn(BaseModel):
     totalCost: int = Field(ge=0)
     totalHours: int = Field(ge=0)
     stayDestinationId: str | None = None
+    vehicleId: str = Field(default="car", pattern=r"^[a-z]{2,16}$")  # car | motor | taxi (aplikasi yang menentukan artinya)
     days: list[DayIn] = Field(min_length=1, max_length=14)
 
 

@@ -144,6 +144,12 @@ def itinerary_ids(it: dict[str, Any] | None) -> list[str]:
 
 MAX_DAYS = 7
 MAX_PER_DAY = 4
+MAX_MEALS_PER_DAY = 2
+DINING_RE = re.compile(r"culinary|restaurant|cafe|café|dining|warung|eatery|kuliner", re.I)  # sama dengan isDining di aplikasi
+
+
+def is_dining(d: dict[str, Any]) -> bool:
+    return d["kind"] != "Accommodation" and bool(DINING_RE.search(d.get("category") or ""))
 
 
 def validate_plan(plan: dict[str, Any] | None, allowed: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
@@ -159,6 +165,7 @@ def validate_plan(plan: dict[str, Any] | None, allowed: dict[str, dict[str, Any]
     if not isinstance(raw_ids, list):
         return None
     visits: list[str] = []
+    meals: list[str] = []
     stay: str | None = None
     for i in dict.fromkeys(x for x in raw_ids if isinstance(x, str)):
         d = allowed.get(i)
@@ -166,10 +173,13 @@ def validate_plan(plan: dict[str, Any] | None, allowed: dict[str, dict[str, Any]
             continue
         if d["kind"] == "Accommodation":
             stay = stay or i
+        elif is_dining(d):
+            meals.append(i)
         else:
             visits.append(i)
     visits = visits[: days * MAX_PER_DAY]
-    if not visits:
+    meals = meals[: days * MAX_MEALS_PER_DAY]
+    if not visits and not meals:
         return None
     try:
         travelers = int(plan["travelers"]) if plan.get("travelers") is not None else None
@@ -177,5 +187,5 @@ def validate_plan(plan: dict[str, Any] | None, allowed: dict[str, dict[str, Any]
         travelers = None
     if travelers is not None:
         travelers = max(1, min(20, travelers))
-    ids = [*visits, *([stay] if stay else [])]
+    ids = [*visits, *meals, *([stay] if stay else [])]
     return {"days": days, "travelers": travelers, "placeIds": ids}

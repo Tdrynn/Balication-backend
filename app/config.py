@@ -23,6 +23,8 @@ class Settings(BaseSettings):
     gemini_api_key: str = ""
     ollama_url: str = "http://localhost:11434"
     chat_rate_per_minute: int = 20
+    # Mesin rute untuk jarak di itinerary. Server demo publik hanya untuk pemakaian ringan.
+    osrm_url: str = "https://router.project-osrm.org"
 
 
 @lru_cache

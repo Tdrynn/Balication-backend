@@ -58,6 +58,7 @@ def save_latest(body: ItineraryIn, accept_language: str | None = Header(default=
                 "total_cost": body.totalCost,
                 "total_hours": body.totalHours,
                 "stay_destination_id": body.stayDestinationId,
+                "vehicle": body.vehicleId,
             }
         )
         .execute()
@@ -129,6 +130,7 @@ def _load_latest(user_id: str, lang: str) -> dict[str, Any] | None:
         "totalCost": it["total_cost"],
         "totalHours": it["total_hours"],
         "stayDestinationId": it.get("stay_destination_id"),
+        "vehicleId": it.get("vehicle") or "car",
         "stay": dest.get(it.get("stay_destination_id") or ""),
         "days": [
             {
