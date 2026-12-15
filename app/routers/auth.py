@@ -1,18 +1,13 @@
-"""POST /auth/register, /auth/login, /auth/refresh, /auth/logout (memakai Supabase Auth)."""
 from typing import Any
-
 from fastapi import APIRouter, Response
-
 from app.db import admin_db, anon_client
 from app.errors import ApiError
 from app.schemas import LoginIn, RefreshIn, RegisterIn
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
-
 def _message(exc: Exception) -> str:
     return (getattr(exc, "message", None) or str(exc)).lower()
-
 
 def _map_auth_error(exc: Exception) -> ApiError:
     import traceback; traceback.print_exception(exc)
@@ -31,11 +26,9 @@ def _map_auth_error(exc: Exception) -> ApiError:
         return ApiError(401, "UNAUTHORIZED", "Sesi sudah berakhir. Silakan masuk lagi.")
     return ApiError(400, "AUTH_ERROR", "Permintaan autentikasi gagal.")
 
-
 def _profile(user_id: str) -> dict[str, Any]:
     rows = admin_db().table("profiles").select("name, avatar").eq("id", user_id).limit(1).execute().data
     return rows[0] if rows else {"name": "", "avatar": None}
-
 
 def _payload(session: Any, user: Any) -> dict[str, Any]:
     profile = _profile(str(user.id))
@@ -50,10 +43,9 @@ def _payload(session: Any, user: Any) -> dict[str, Any]:
         "refreshToken": session.refresh_token,
     }
 
-
 @router.post("/register", status_code=201)
 def register(body: RegisterIn):
-    sb = anon_client()  # klien baru: lihat catatan di app/db.py
+    sb = anon_client()
     try:
         res = sb.auth.sign_up(
             {"email": body.email, "password": body.password, "options": {"data": {"name": body.name}}}
@@ -63,7 +55,6 @@ def register(body: RegisterIn):
 
     if res.user is None:
         raise ApiError(400, "REGISTER_FAILED", "Pendaftaran gagal.")
-    # Jika "Confirm email" aktif, email yang sudah terdaftar dikembalikan tanpa identitas
     if getattr(res.user, "identities", None) is not None and len(res.user.identities) == 0:
         raise ApiError(409, "EMAIL_TAKEN", "Email sudah terdaftar.")
     if res.session is None:
@@ -73,7 +64,6 @@ def register(body: RegisterIn):
             "Akun dibuat. Konfirmasi email Anda, lalu masuk. (Matikan 'Confirm email' di Supabase saat pengembangan.)",
         )
     return _payload(res.session, res.user)
-
 
 @router.post("/login")
 def login(body: LoginIn):
@@ -85,7 +75,6 @@ def login(body: LoginIn):
     if res.session is None or res.user is None:
         raise ApiError(401, "INVALID_CREDENTIALS", "Email atau password salah.")
     return _payload(res.session, res.user)
-
 
 @router.post("/refresh")
 def refresh(body: RefreshIn):
@@ -101,5 +90,4 @@ def refresh(body: RefreshIn):
 
 @router.post("/logout", status_code=204)
 def logout():
-    # Token dibuang oleh aplikasi. Access token tetap berlaku sampai kedaluwarsa (default 1 jam).
     return Response(status_code=204)

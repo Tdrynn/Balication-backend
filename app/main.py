@@ -1,9 +1,3 @@
-"""Titik masuk API Balication.
-
-Jalankan dari folder proyek (bukan dari dalam app/):
-    uvicorn app.main:app --host 0.0.0.0 --port 3000 --reload
-Dokumentasi interaktif otomatis: http://localhost:3000/docs
-"""
 import logging
 
 from fastapi import FastAPI
@@ -11,7 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
 from app.errors import install_handlers
-from app.routers import auth, chat, destinations, itineraries, me, routes
+from app.routers import password, auth, news, destinations, itineraries, me, routes, email_change, admin, chat
 
 logging.basicConfig(level=logging.INFO)
 
@@ -31,9 +25,12 @@ app.include_router(auth.router)
 app.include_router(destinations.router)
 app.include_router(me.router)
 app.include_router(itineraries.router)
-app.include_router(chat.router)
+app.include_router(news.router)
 app.include_router(routes.router)
-
+app.include_router(password.router)
+app.include_router(email_change.router)
+app.include_router(admin.router)
+app.include_router(chat.router)
 
 @app.get("/health", tags=["meta"])
 def health():
