@@ -18,7 +18,7 @@ def _env(name: str, default: str) -> str:
                 return line.split("=", 1)[1].strip().strip('"').strip("'")
     return default
 
-BASE_URL = _env("ADMIN_API_URL", "http://localhost:3000").rstrip("/")
+BASE_URL = _env("ADMIN_API_URL", "https://balication.kiospanel.my.id").rstrip("/")
 
 class ApiFailure(Exception):
     def __init__(self, status: int, code: str, message: str):
