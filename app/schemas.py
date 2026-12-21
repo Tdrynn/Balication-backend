@@ -80,6 +80,10 @@ class AddDaysIn(BaseModel):
     days: list[DayIn] = Field(min_length=1, max_length=14)
 
 
+class SaveNameIn(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+
+
 class GenerateIn(BaseModel):
     categories: list[str] = Field(default_factory=list, max_length=20)
     regencyIds: list[str] = Field(default_factory=list, max_length=20)
