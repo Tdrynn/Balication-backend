@@ -1,17 +1,22 @@
 """Itinerary: simpan, edit, tambah hari, ambil yang terakhir, dan buat jadwal di server."""
 from typing import Any
 
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, Header
 
 from app.db import admin_db
 from app.errors import ApiError
 from app.mapping import parse_language
-from app.schemas import AddDaysIn, DayIn, GenerateIn, ItineraryIn
+from app.schemas import AddDaysIn, DayIn, GenerateIn, ItineraryIn, SaveNameIn
 from app.security import CurrentUser, current_user
 from app.services import catalog, planner
+from app.services.itinerary_names import clean_name
 from app.services.schedule_rules import MAX_DAYS_TOTAL, MAX_ITINERARIES, RuleError, check_itinerary
 
 router = APIRouter(tags=["itineraries"])
+
+MAX_SAVED = 100  # itinerary yang disimpan user (riwayat)
 
 
 @router.post("/itineraries/generate")
@@ -99,11 +104,13 @@ def _write_days(db, itinerary_id: str, days: list[DayIn], start_index: int) -> N
 
 
 def _prune(db, user_id: str) -> None:
-    """Itinerary lama TIDAK dihapus kecuali jumlahnya melewati MAX_ITINERARIES (yang paling lama dulu)."""
+    """Draf otomatis TIDAK dihapus kecuali melewati MAX_ITINERARIES (yang paling lama dulu).
+    Itinerary yang sudah disimpan user (saved_at terisi) tidak pernah ikut dihapus."""
     old = (
         db.table("itineraries")
         .select("id")
         .eq("user_id", user_id)
+        .is_("saved_at", "null")
         .order("created_at", desc=True)
         .range(MAX_ITINERARIES, MAX_ITINERARIES + 200)
         .execute()
@@ -202,6 +209,85 @@ def add_days(
 
 
 # ---------------------------------------------------------------------------
+# Riwayat: simpan, ubah nama, hapus, daftar
+# ---------------------------------------------------------------------------
+def _name(raw: str) -> str:
+    try:
+        return clean_name(raw)
+    except ValueError as e:
+        raise ApiError(422, "VALIDATION", str(e)) from e
+
+
+@router.post("/me/itineraries/{itinerary_id}/save", status_code=200)
+def save_itinerary(itinerary_id: str, body: SaveNameIn, user: CurrentUser = Depends(current_user)):
+    """Menyimpan itinerary ke riwayat dengan nama pilihan user. Memanggil lagi = mengubah nama."""
+    db = admin_db()
+    row = _owned(db, user.id, itinerary_id)
+    name = _name(body.name)
+    changes: dict[str, Any] = {"name": name}
+    if not row.get("saved_at"):
+        saved = (
+            db.table("itineraries").select("id", count="exact").eq("user_id", user.id).not_.is_("saved_at", "null").limit(1).execute()
+        )
+        if (saved.count or 0) >= MAX_SAVED:
+            raise ApiError(422, "VALIDATION", f"Riwayat penuh (maksimal {MAX_SAVED}). Hapus yang lama dulu.")
+        changes["saved_at"] = datetime.now(timezone.utc).isoformat()
+    updated = db.table("itineraries").update(changes).eq("id", itinerary_id).execute().data[0]
+    return {"id": updated["id"], "name": updated["name"], "savedAt": updated["saved_at"]}
+
+
+@router.patch("/me/itineraries/{itinerary_id}", status_code=200)
+def rename_itinerary(itinerary_id: str, body: SaveNameIn, user: CurrentUser = Depends(current_user)):
+    db = admin_db()
+    _owned(db, user.id, itinerary_id)
+    updated = db.table("itineraries").update({"name": _name(body.name)}).eq("id", itinerary_id).execute().data[0]
+    return {"id": updated["id"], "name": updated["name"], "savedAt": updated.get("saved_at")}
+
+
+@router.delete("/me/itineraries/{itinerary_id}", status_code=204)
+def delete_itinerary(itinerary_id: str, user: CurrentUser = Depends(current_user)):
+    db = admin_db()
+    _owned(db, user.id, itinerary_id)
+    _clear_days(db, itinerary_id)
+    db.table("itineraries").delete().eq("id", itinerary_id).execute()
+
+
+@router.get("/me/itineraries/saved")
+def list_saved(accept_language: str | None = Header(default=None), user: CurrentUser = Depends(current_user)):
+    """Riwayat ringkas: nama, tanggal simpan, dan nama destinasi per hari."""
+    rows = (
+        admin_db()
+        .table("itineraries")
+        .select("id, name, saved_at, travelers, itinerary_days(day_index, title, itinerary_stops(position, destination_id))")
+        .eq("user_id", user.id)
+        .not_.is_("saved_at", "null")
+        .order("saved_at", desc=True)
+        .limit(MAX_SAVED)
+        .execute()
+        .data
+    )
+    ids = [s["destination_id"] for r in rows for d in r["itinerary_days"] for s in d["itinerary_stops"]]
+    dest = catalog.by_ids(ids, parse_language(accept_language))
+    data = []
+    for r in rows:
+        days = []
+        for d in sorted(r["itinerary_days"], key=lambda d: d["day_index"]):
+            stops = sorted(d["itinerary_stops"], key=lambda s: s["position"])
+            days.append({"title": d["title"], "places": [dest[s["destination_id"]]["name"] for s in stops if s["destination_id"] in dest]})
+        data.append(
+            {
+                "id": r["id"],
+                "name": r["name"] or "",
+                "savedAt": r["saved_at"],
+                "travelers": r["travelers"],
+                "days": days,
+                "placeCount": sum(len(d["places"]) for d in days),
+            }
+        )
+    return {"data": data, "total": len(data)}
+
+
+# ---------------------------------------------------------------------------
 # Pembacaan
 # ---------------------------------------------------------------------------
 _SELECT = (
@@ -227,6 +313,8 @@ def _load(user_id: str, lang: str, itinerary_id: str | None = None) -> dict[str,
 
     return {
         "id": it["id"],
+        "name": it.get("name"),
+        "savedAt": it.get("saved_at"),
         "createdAt": it["created_at"],
         "travelers": it["travelers"],
         "totalCost": it["total_cost"],
