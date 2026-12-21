@@ -13,32 +13,6 @@ import pandas as pd
 import streamlit as st
 import base64
 
-import socket
-import httpx
-import streamlit as st
-
-with st.expander("Diagnostik koneksi (hapus setelah selesai)"):
-    host = "balication.kiospanel.my.id"
-    try:
-        for fam, _, _, _, addr in socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP):
-            s = socket.socket(fam, socket.SOCK_STREAM)
-            s.settimeout(5)
-            try:
-                s.connect(addr[:2])
-                st.success(f"{fam.name} {addr[0]}: tersambung")
-            except Exception as e:
-                st.error(f"{fam.name} {addr[0]}: {e!r}")
-            finally:
-                s.close()
-    except Exception as e:
-        st.error(f"DNS gagal: {e!r}")
-
-    for url in (f"https://{host}/docs", "https://example.com"):
-        try:
-            st.write(url, "→", httpx.get(url, timeout=10).status_code)
-        except Exception as e:
-            st.error(f"{url}: {e!r}")
-
 ASSETS = Path(__file__).resolve().parent / "assets"
 
 from admin.api_client import BASE_URL, Api, ApiFailure
